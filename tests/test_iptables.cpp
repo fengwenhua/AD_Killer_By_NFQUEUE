@@ -111,6 +111,22 @@ int main() {
     };
     expect(iptables_connmark_conflict(android_rules, BLOCK_CONNMARK_MASK).empty(),
            "classification bits must not overlap observed Android connmark rules");
+    const std::vector<std::string> dormant_modem_chain = {
+        "*mangle",
+        ":OUTPUT ACCEPT [0:0]",
+        ":nm_mdmprxy_pkt_marker - [0:0]",
+        "-A nm_mdmprxy_pkt_marker -j CONNMARK --restore-mark "
+        "--nfmask 0xffffffff --ctmask 0xffffffff",
+        "COMMIT",
+    };
+    expect(iptables_connmark_conflict(dormant_modem_chain, BLOCK_CONNMARK_MASK).empty(),
+           "unreachable modem-only chain must not block Wi-Fi startup");
+    auto reachable_modem_chain = dormant_modem_chain;
+    reachable_modem_chain.insert(reachable_modem_chain.begin() + 3,
+                                 "-A OUTPUT -j nm_mdmprxy_pkt_marker");
+    expect(!iptables_connmark_conflict(reachable_modem_chain,
+                                       BLOCK_CONNMARK_MASK).empty(),
+           "reachable modem chain must still fail closed on overlapping connmark use");
     const std::vector<std::string> xiaomi_rules = {
         "-A tc_limiter_OUTPUT -j CONNMARK --set-xmark 0x30000000/0x30000000",
         "-A tc_limiter_OUTPUT -j CONNMARK --set-xmark 0x20000000/0x30000000",

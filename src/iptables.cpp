@@ -12,6 +12,7 @@
 #include <chrono>
 #include <fcntl.h>
 #include <map>
+#include <set>
 #include <sstream>
 #include <sys/file.h>
 #include <unistd.h>
@@ -712,10 +713,94 @@ std::string iptables_connmark_conflict(const std::vector<std::string> &lines,
             return UINT32_MAX;
         return bits;
     };
+
+    // iptables-save contains every declared chain, including dormant vendor
+    // chains. Only inspect rules reachable from an actual built-in hook chain;
+    // otherwise an inactive modem-only chain can block unrelated Wi-Fi traffic.
+    const bool legacy_flat_rules = std::none_of(
+        lines.begin(), lines.end(), [](const std::string &line) {
+            return !line.empty() && line[0] == '*';
+        });
+    auto chain_key = [](const std::string &table, const std::string &chain) {
+        return table + "\n" + chain;
+    };
+    std::string table;
+    std::set<std::string> declared_chains;
+    std::set<std::string> hook_chains;
+    std::map<std::string, std::vector<std::string>> jumps;
     for (const auto &line : lines) {
         const auto tokens = saved_tokens(line);
-        if (tokens.size() < 3 || tokens[0] != "-A" ||
-            owned_chain_name(tokens[1])) continue;
+        if (!tokens.empty() && tokens[0].size() > 1 && tokens[0][0] == '*') {
+            table = tokens[0].substr(1);
+            continue;
+        }
+        if (!tokens.empty() && tokens[0] == "COMMIT") {
+            table.clear();
+            continue;
+        }
+        if (table.empty() && !legacy_flat_rules) continue;
+        if (tokens.size() >= 2 && !tokens[0].empty() && tokens[0][0] == ':') {
+            const std::string chain = tokens[0].substr(1);
+            declared_chains.insert(chain_key(table, chain));
+            if (tokens[1] != "-") hook_chains.insert(chain_key(table, chain));
+            continue;
+        }
+        if (tokens.size() >= 3 && tokens[0] == "-P") {
+            declared_chains.insert(chain_key(table, tokens[1]));
+            hook_chains.insert(chain_key(table, tokens[1]));
+            continue;
+        }
+        if (tokens.size() >= 2 && tokens[0] == "-N") {
+            declared_chains.insert(chain_key(table, tokens[1]));
+            continue;
+        }
+        if (tokens.size() < 3 || tokens[0] != "-A") continue;
+        declared_chains.insert(chain_key(table, tokens[1]));
+        for (size_t i = 2; i + 1 < tokens.size(); ++i) {
+            if (tokens[i] == "-j" || tokens[i] == "--jump" ||
+                tokens[i] == "-g" || tokens[i] == "--goto") {
+                jumps[chain_key(table, tokens[1])].push_back(tokens[i + 1]);
+                break;
+            }
+        }
+    }
+    std::set<std::string> reachable = hook_chains;
+    std::vector<std::string> pending(hook_chains.begin(), hook_chains.end());
+    if (legacy_flat_rules) {
+        for (const auto &line : lines) {
+            const auto tokens = saved_tokens(line);
+            if (tokens.size() >= 3 && tokens[0] == "-A")
+                reachable.insert(chain_key("", tokens[1]));
+        }
+    }
+    for (size_t i = 0; i < pending.size(); ++i) {
+        const size_t separator = pending[i].find('\n');
+        if (separator == std::string::npos) continue;
+        const std::string current_table = pending[i].substr(0, separator);
+        const auto found = jumps.find(pending[i]);
+        if (found == jumps.end()) continue;
+        for (const auto &target : found->second) {
+            const std::string target_key = chain_key(current_table, target);
+            if (declared_chains.count(target_key) != 0 &&
+                reachable.insert(target_key).second)
+                pending.push_back(target_key);
+        }
+    }
+
+    table.clear();
+    for (const auto &line : lines) {
+        const auto tokens = saved_tokens(line);
+        if (!tokens.empty() && tokens[0].size() > 1 && tokens[0][0] == '*') {
+            table = tokens[0].substr(1);
+            continue;
+        }
+        if (!tokens.empty() && tokens[0] == "COMMIT") {
+            table.clear();
+            continue;
+        }
+        if ((!legacy_flat_rules && table.empty()) || tokens.size() < 3 ||
+            tokens[0] != "-A" || owned_chain_name(tokens[1]) ||
+            reachable.count(chain_key(table, tokens[1])) == 0) continue;
         uint32_t touched = 0;
         if (has_pair(tokens, "-m", "connmark")) {
             uint32_t matched = UINT32_MAX;
