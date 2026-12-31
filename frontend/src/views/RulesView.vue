@@ -13,6 +13,13 @@ const rows = computed(() => props.sources.displayRows.filter(row => filter.value
 const incomplete = computed(() => props.sources.history.some(row => row.publish_status === 'incomplete_sources'));
 const editorTrigger = ref(null), editorKey = ref(0);
 const sourceKeyboard = ref(false);
+const ruleFile = ref(null);
+function importRules(event) {
+  const input = event.target;
+  const file = input.files?.[0];
+  input.value = '';
+  void props.custom.importFile(file);
+}
 function keyboardMode(enabled) {
   if (sourceKeyboard.value === enabled) return;
   const focus = document.activeElement, pane = document.getElementById('rules');
@@ -64,10 +71,16 @@ function remove(row) { if (confirm('删除这个来源？当前已加载规则�
         <div class="rule-section-body">
           <p class="subtle">每行一条规则，支持域名与 AdGuard 网络过滤语法。白名单会自动添加 @@ 前缀。</p>
           <div class="editor-label"><label for="blacklist">黑名单 · 拦截</label><span id="blackCount">{{ custom.blackCount }} 条</span></div>
-          <textarea id="blacklist" v-model="custom.black" spellcheck="false" :disabled="!custom.ready || custom.saving" placeholder="ads.example.com&#10;||tracker.example.org^" />
+          <textarea id="blacklist" v-model="custom.black" spellcheck="false" :disabled="!custom.ready || custom.saving || custom.importing" placeholder="ads.example.com&#10;||tracker.example.org^" />
           <div class="editor-label"><label for="whitelist">白名单 · 放行</label><span id="whiteCount">{{ custom.whiteCount }} 条</span></div>
-          <textarea id="whitelist" v-model="custom.white" spellcheck="false" :disabled="!custom.ready || custom.saving" placeholder="safe.example.com" />
-          <ActionButton id="saveRules" variant="primary" :busy="custom.saving" :disabled="!custom.ready" @click="custom.save">{{ custom.saving ? '正在保存…' : '保存并热重载' }}</ActionButton>
+          <textarea id="whitelist" v-model="custom.white" spellcheck="false" :disabled="!custom.ready || custom.saving || custom.importing" placeholder="safe.example.com" />
+          <input id="customRulesFile" ref="ruleFile" type="file" accept=".txt,text/plain" hidden @change="importRules">
+          <div class="row source-controls">
+            <ActionButton id="importRules" :busy="custom.importing" :disabled="!custom.ready || custom.saving" aria-describedby="importRulesHelp" @click="ruleFile.click()">导入 TXT</ActionButton>
+            <ActionButton id="saveRules" variant="primary" :busy="custom.saving" :disabled="!custom.ready || custom.importing" @click="custom.save">{{ custom.saving ? '正在保存…' : '保存并热重载' }}</ActionButton>
+          </div>
+          <p id="importRulesHelp" class="subtle">UTF-8 文件，导入后的草稿最多 64 KiB。支持域名、常见屏蔽地址的 Hosts 行和域名级 AdGuard 规则。</p>
+          <p v-if="custom.importMessage" id="importRulesStatus" class="sync-note" :data-kind="custom.importKind" role="status">{{ custom.importMessage }}</p>
         </div>
       </details>
     </div>

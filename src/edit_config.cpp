@@ -69,6 +69,23 @@ std::string validate(const std::string &target, const std::string &content) {
     }
     return "";
 }
+
+bool read_input(std::string &text) {
+    char buffer[8192];
+    while (const size_t count = fread(buffer, 1, sizeof(buffer), stdin)) {
+        if (count > MAX_BYTES - text.size()) return false;
+        text.append(buffer, count);
+    }
+    return true;
+}
+
+bool parse_import_hosts(const std::string &line, ParsedDomainRule &parsed) {
+    std::istringstream fields(line.substr(0, line.find('#')));
+    std::string ip, domain, extra;
+    if (!(fields >> ip >> domain) || fields >> extra) return false;
+    if (ip != "0.0.0.0" && ip != "127.0.0.1" && ip != "::" && ip != "::1") return false;
+    return parse_hosts_rule(domain, parsed);
+}
 }
 
 std::string validate_content(const std::string &target, const std::string &text) {
@@ -132,17 +149,52 @@ Result save(const std::string &root, const std::string &target,
 int command(const std::string &root, bool saving, const std::string &target, const std::string &revision, const Commit &commit) {
     Result result;
     if (saving) {
-        std::string text; char buffer[8192]; size_t count = 0;
-        while ((count = fread(buffer, 1, sizeof(buffer), stdin)) > 0) {
-            if (count > MAX_BYTES - text.size()) { result = failed("invalid_content", "配置超过 1 MiB 上限"); break; }
-            text.append(buffer, count);
-        }
-        if (result.message.empty()) result = ferror(stdin) ? failed("read_error", "无法完整读取保存内容") : save(root, target, revision, text, commit);
+        std::string text;
+        if (!read_input(text)) result = failed("invalid_content", "配置超过 1 MiB 上限");
+        else if (ferror(stdin)) result = failed("read_error", "无法完整读取保存内容");
+        else result = save(root, target, revision, text, commit);
     } else result = read(root, target);
     printf("{\"status\":%s,\"target\":%s,\"revision\":%s,\"content\":%s,\"committed\":%s,\"message\":%s}\n",
         source_json_string(result.status).c_str(), source_json_string(target).c_str(),
         source_json_string(result.revision).c_str(), source_json_string(result.content).c_str(),
         result.committed ? "true" : "false", source_json_string(result.message).c_str());
     return result.status == "ok" ? 0 : result.status == "conflict" || result.status == "busy" ? 2 : 1;
+}
+
+int preview_import() {
+    std::string input, content;
+    std::string error;
+    if (!read_input(input)) error = "文件超过 1 MiB 上限";
+    else if (ferror(stdin)) error = "无法完整读取文件内容";
+    else if (!utf8(input)) error = "文件须为 UTF-8 文本，且不能包含非法控制字符";
+    if (input.compare(0, 3, "\xef\xbb\xbf") == 0) input.erase(0, 3);
+
+    size_t skipped = 0, count = 0;
+    std::istringstream stream(input);
+    std::string line;
+    while (error.empty() && std::getline(stream, line)) {
+        if (++count > MAX_LINES) {
+            error = "文件超过 20000 行";
+            break;
+        }
+        const auto start = line.find_first_not_of(" \t\r");
+        if (start == std::string::npos) continue;
+        if (line[start] == '#' || line[start] == '!' || line[start] == '[') continue;
+        ParsedDomainRule parsed;
+        if (line.size() > 1024 || !(parse_adguard_rule(line, parsed) || parse_import_hosts(line, parsed))) {
+            ++skipped;
+            continue;
+        }
+        if (parsed.white) content += "@@";
+        if (parsed.suffix) content += "||";
+        content += parsed.domain;
+        if (parsed.suffix) content += '^';
+        content += '\n';
+    }
+
+    printf("{\"status\":\"%s\",\"content\":%s,\"skipped\":%zu,\"message\":%s}\n",
+        error.empty() ? "ok" : "error", source_json_string(error.empty() ? content : "").c_str(),
+        skipped, source_json_string(error).c_str());
+    return error.empty() ? 0 : 1;
 }
 }

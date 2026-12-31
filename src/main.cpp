@@ -1034,10 +1034,10 @@ static int cmd_update(const std::string &test_url = "") {
                 log_line("更新", "来源失败，独立重试: %s (%s)", url.c_str(), report.reason.c_str());
                 continue;
             }
-            report.status = sync.download_failed && !is_builtin_source(url) ? "download_error" : "content_rejected";
-            log_line("更新", "来源内容拒绝: %s (%s,有效率 %.2f%%)",
-                     url.c_str(), validation.reason.c_str(),
-                     validation.stats.valid_ratio_ppm / 10000.0);
+            report.status = sync.download_failed ? "download_error" : "content_rejected";
+            if (sync.download_failed) log_line("更新", "来源下载失败: %s (%s)", url.c_str(), report.reason.c_str());
+            else log_line("更新", "来源内容拒绝: %s (%s,有效率 %.2f%%)", url.c_str(), report.reason.c_str(),
+                          validation.stats.valid_ratio_ppm / 10000.0);
             record_source_report(report);
             continue; // Cache other successes so the next sync need not redownload them.
         }
@@ -1736,6 +1736,7 @@ static void usage() {
             "  AD_Killer_By_NFQUEUE --install          安装初始化\n"
             "  AD_Killer_By_NFQUEUE --config-read custom|allow|intercept 安全读取配置及修订号\n"
             "  AD_Killer_By_NFQUEUE --config-save TARGET REVISION 从 stdin 校验并原子保存配置\n"
+            "  AD_Killer_By_NFQUEUE --rules-import-preview 从 stdin 校验自定义规则导入草稿\n"
             "  AD_Killer_By_NFQUEUE --start            启动引擎(守护进程)\n"
             "  AD_Killer_By_NFQUEUE --start-boot       按最新自启/暂停策略启动，不恢复手动暂停\n"
             "  AD_Killer_By_NFQUEUE --daemon --foreground 显式前台启动(调试)，不双 fork\n"
@@ -1795,6 +1796,10 @@ int main(int argc, char **argv) {
             return mark_policy_dirty() ? write_file_durable_atomic(path, text) : AtomicWriteResult{};
         }); };
         return saving ? writer(command) : command();
+    }
+    if (arg == "--rules-import-preview") {
+        if (argc != 2) { usage(); return 1; }
+        return edit_config::preview_import();
     }
 
     if (arg == "--merge-snapshot") {

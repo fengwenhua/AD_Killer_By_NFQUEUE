@@ -52,6 +52,7 @@ export function createApi(host = globalThis.window) {
   }
   return {
     command, readFile, writeFile,
+    previewRuleImport: text => bridge.run(`printf '%s' '${encodeText(text)}' | base64 -d | ${BIN} --rules-import-preview`),
     saveSources: text => bridge.run(`printf '%s' '${encodeText(text)}' | base64 -d | ${BIN} --sources-save`),
     readJobChunk: (id, cursor = '') => command(`--update-log ${shellQuote(id)}${cursor ? ' ' + shellQuote(cursor) : ''}`),
     readDns: () => bridge.run(`tail -n 200 ${shellQuote(PATHS.dns)} 2>/dev/null`),

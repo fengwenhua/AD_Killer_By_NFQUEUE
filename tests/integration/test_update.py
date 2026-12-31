@@ -204,12 +204,18 @@ def main():
         protected = ["rules.current", "source_stats.conf", "available_rule_stats.conf",
                      "state.conf", "update_sources.txt", "apply.state"]
         snapshot = {p: (DATA / p).read_bytes() for p in protected}
+        html_preview = json.loads(command("--source-preview", prefix + "/html"))
+        assert html_preview["status"] == "ok" and html_preview["previews"][0]["text"].startswith("<!doctype html>")
         for path, status in (("/hosts", "success"), ("/html", "failed"), ("/404", "failed")):
             started = json.loads(command("--source-test", prefix + path).splitlines()[-1])
             assert wait_job(started)["status"] == status
             assert {p: (DATA / p).read_bytes() for p in protected} == snapshot
             log = (DATA / "update_jobs" / f"update-{started['job_id']}.log").read_text()
             assert "仅测试下载和解析" in log
+            if path == "/html":
+                assert "来源内容拒绝" in log and "html_content" in log
+            if path == "/404":
+                assert "来源下载失败" in log and "HTTP 状态码 404" in log, log
             assert not (DATA / "daemon.pid").exists()
         command("--source-test", "file:///etc/passwd", success=False)
 

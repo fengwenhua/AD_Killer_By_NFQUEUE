@@ -102,6 +102,14 @@ window.ksu = {
       const target=command.split(' ').pop();
       text=JSON.stringify({status:'ok',target,revision:'a'.repeat(64),content:target==='custom'?'ads.example.com\n@@safe.example.org\n':''});
     }
+    else if(command.endsWith(" --rules-import-preview")) {
+      const sample=atob(command.match(/'([A-Za-z0-9+/=]+)'/)[1]);
+      if(sample.includes('valid-import.example.org')) {
+        text=JSON.stringify({status:'ok',content:'valid-import.example.org\n@@||allow-import.example.org^\n',skipped:1});
+      } else {
+        errno=1; text=JSON.stringify({status:'error',message:'无法读取导入内容'});
+      }
+    }
     else if(command.includes(" --config-save ")) {
       const target=command.match(/--config-save (custom|allow|intercept)/)[1];
       previewApply={...previewApply,status:'saved',desired_revision:(++previewApplySerial).toString(16).padStart(64,'0')};
@@ -1373,9 +1381,21 @@ def adaptive_regression(browser, screenshots, errors):
     page.locator('#saveApps').click()
     page.wait_for_function("previewCommands.some(c=>/ --apps-apply (?:allow|intercept) [a-f0-9]{64}$/.test(c))")
     page.locator('nav [data-page="rules"]').click()
+    file = page.locator('#customRulesFile')
+    sample = {'name': 'rules.txt', 'mimeType': 'text/plain', 'buffer': b'valid-import.example.org\n'}
+    file.set_input_files(sample)
+    expect(page.locator('#importRulesStatus')).to_contain_text('已追加 1 条黑名单、1 条白名单')
+    expect(page.locator('#blacklist')).to_have_value('draft.example.org\n||long-domain.example.org^\nvalid-import.example.org')
+    expect(page.locator('#whitelist')).to_have_value('safe.example.org\n||allow-import.example.org^')
+    file.set_input_files(sample)
+    expect(page.locator('#importRulesStatus')).to_contain_text('2 条重复规则')
+    file.set_input_files({'name': 'bad.txt', 'mimeType': 'text/plain', 'buffer': b'\xff'})
+    expect(page.locator('#importRulesStatus')).to_contain_text('UTF-8')
+    assert not page.evaluate("previewCommands.some(c=>c.includes('--config-save custom') || c.includes('--reload custom'))")
     page.locator('#saveRules').click()
     page.wait_for_function("previewCommands.some(c=>/ --reload custom [a-f0-9]{64}$/.test(c))")
     assert page.evaluate("previewCommands.some(c=>c.includes('base64 -d |') && c.includes('--config-save custom') && atob(c.match(/'([A-Za-z0-9+/=]+)'/)[1]).includes('draft.example.org'))")
+    assert page.evaluate("previewCommands.some(c=>c.includes('--config-save custom') && atob(c.match(/'([A-Za-z0-9+/=]+)'/)[1]).includes('@@||allow-import.example.org^'))")
     page.locator('nav [data-page="home"]').click()
     # Persisting boot policy must never invoke engine controls.
     page.locator('#autostart').check()
@@ -1422,7 +1442,7 @@ def sync_progress_regression(browser, errors, screenshots=None):
             text += f'\n[source_{i}]\nurl={urls[i]}\nstatus={status}\nprovenance={provenance}\nattempts={attempt}\nmax_attempts=3\nchecked_at=1792410460\naccepted_hosts=12\nreason={reason}\n'
         return text
     running = report('processing', [('accepted','cache_fresh',0,''), ('downloading','downloaded',2,''), ('queued','',0,'')])
-    failed = report('incomplete_sources', [('accepted','cache_fresh',0,''), ('download_error','downloaded',3,'HTTP 404'), ('accepted','downloaded',1,'')])
+    failed = report('incomplete_sources', [('accepted','cache_fresh',0,''), ('download_error','downloaded',3,'HTTP 状态码 404'), ('accepted','downloaded',1,'')])
     for width, theme in ((320, 'light'), (393, 'dark')):
         page = browser.new_page(viewport={'width': width, 'height': 852}, color_scheme=theme, reduced_motion='reduce')
         page.on('pageerror', lambda error: errors.append(str(error)))

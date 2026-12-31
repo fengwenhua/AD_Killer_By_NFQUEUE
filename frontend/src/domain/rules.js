@@ -73,15 +73,18 @@ export function publishedSummary(report, jobLog, jobId) {
 }
 
 export function sourceIssue(reason = '') {
-  if (/HTTP (404|410)/i.test(reason)) return '地址不存在或已失效，请编辑来源地址或停用该来源。';
-  if (/HTTP (403|401)/i.test(reason)) return '服务器拒绝访问，请稍后重试或更换来源。';
-  if (/HTTP 429/i.test(reason)) return '服务器请求过多，稍后同步会再次尝试。';
-  if (/HTTP 5\d\d/i.test(reason)) return '来源服务器暂时不可用，请稍后重试。';
+  const httpStatus = reason.match(/\bHTTP\s+(?:状态码?\s+)?([1-5]\d{2})\b/i)?.[1];
+  if (httpStatus === '404' || httpStatus === '410') return '地址不存在或已失效，请编辑来源地址或停用该来源。';
+  if (httpStatus === '403' || httpStatus === '401') return '服务器拒绝访问，请稍后重试或更换来源。';
+  if (httpStatus === '429') return '服务器请求过多，稍后同步会再次尝试。';
+  if (httpStatus?.startsWith('5')) return '来源服务器暂时不可用，请稍后重试。';
+  if (/limit|超限|上限/i.test(reason)) return '规则超过资源上限，请改用较小的规则列表。';
   if (/timeout|timed.out|预算|budget/i.test(reason)) return '本次请求超时，可再次同步重试。';
   if (/resolve|network|connect|TLS|SSL|download/i.test(reason)) return '网络连接失败，请检查网络后再次同步。';
   if (/html|markup|网页/i.test(reason)) return '下载到的是网页而非规则，请检查来源地址。';
+  if (reason.includes('valid_ratio_below_5_percent')) return '可识别的域名规则不足 5%，请更换为适合 DNS 拦截的规则列表。';
+  if (reason.includes('no_valid_rules')) return '文件中没有可识别的域名规则。仅支持 Hosts、域名和部分 AdGuard 域名规则。';
   if (/empty|no_.*rules|ratio|unsupported/i.test(reason)) return '内容为空或有效规则不足，请测试或更换来源。';
-  if (/limit|超限/i.test(reason)) return '规则超过资源上限，请改用较小的规则列表。';
   return '该来源未通过检查，可先测试该来源，或稍后再次同步。';
 }
 
@@ -103,7 +106,7 @@ export function sourceHistory(source, entries) {
     label = '未完成'; kind = 'warning'; needsAction = true;
     detail = '本次同步提前结束，下次同步会继续检查该来源。';
   } else if (!accepted) {
-    label = entry.status === 'download_error' || /HTTP \d{3}|download|timeout|resolve|connect/i.test(entry.reason || '') ? '下载失败' : '内容不可用';
+    label = entry.status === 'download_error' ? '下载失败' : '内容不可用';
     kind = 'error'; needsAction = true; detail = sourceIssue(entry.reason);
     if (Number(entry.attempts) > 1) detail += ` 已尝试 ${entry.attempts} 次。`;
   } else if (!published) {

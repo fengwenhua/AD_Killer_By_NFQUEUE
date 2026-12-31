@@ -22,4 +22,5 @@ Result save(const std::string &root, const std::string &target,
             const std::string &revision, const std::string &text, const Commit &commit = {});
 int command(const std::string &root, bool saving, const std::string &target,
             const std::string &revision = "", const Commit &commit = {});
+int preview_import();
 }

@@ -47,7 +47,7 @@ onBeforeUnmount(() => dialog.value?.close());
             <template v-else><pre class="source-result" tabindex="0">{{ item.text || '（来源内容为空）' }}</pre><p class="subtle">{{ Array.from(item.text).length }} 字符{{ item.truncated ? ' · 后续内容已省略' : ' · 已到结尾' }}</p><time v-if="item.at" class="source-url" :datetime="new Date(item.at).toISOString()">读取于 {{ new Date(item.at).toLocaleString('zh-CN', { hour12: false }) }}</time></template>
           </section>
         </div>
-        <footer class="preview-footer"><span class="subtle">预览不代表来源测试通过。</span><ActionButton :disabled="model.pending" @click="model.refresh">重新获取</ActionButton></footer>
+        <footer class="preview-footer"><span class="subtle">测试会下载完整文件并检查规则格式。</span><ActionButton :disabled="model.pending" @click="model.refresh">重新获取</ActionButton></footer>
       </template>
     </dialog>
   </Teleport>

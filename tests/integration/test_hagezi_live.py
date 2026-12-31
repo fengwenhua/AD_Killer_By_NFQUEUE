@@ -139,14 +139,19 @@ def main():
                                             if line.startswith(('verified_at=', 'fetched_')) else line
                                             for line in pair_metadata.read_text().splitlines(keepends=True)))
             manifest = (DATA / "rules.current").read_bytes()
-            for bad_fake in (None, b"", b"<!doctype html><html>error</html>", b"\x1f\x8bcorrupt"):
+            for bad_fake, expected_status in (
+                (None, "download_error"), (b"", "download_error"),
+                (b"<!doctype html><html>error</html>", "content_rejected"),
+                (b"\x1f\x8bcorrupt", "content_rejected"),
+            ):
                 server.fake = bad_fake
                 test = json.loads(command("--source-test", ID))
                 assert wait_job(test)["status"] == "failed"
                 assert (DATA / "rules.current").read_bytes() == manifest
                 command("--update", success=False)
                 assert (DATA / "rules.current").read_bytes() == manifest
-                assert "status=content_rejected" in (DATA / "source_stats.conf").read_text()
+                report = (DATA / "source_stats.conf").read_text()
+                assert f"status={expected_status}\n" in report, report
                 assert not (DATA / "hagezi-pro.part").exists() and not (DATA / "hagezi-fake.part").exists()
             configure(True)
             command("--update", success=False)  # Successful ordinary source cannot publish half a set.
