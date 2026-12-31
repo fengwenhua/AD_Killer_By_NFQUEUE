@@ -14,9 +14,19 @@ test('startup diagnosis distinguishes clear, conflict and incomplete reads witho
   value.checks[1]={family:'ipv6',status:'conflict',chain:'tc_limiter_OUTPUT'};
   assert.match(startupDiagnosis(value).title,/WLAN/);
   value.checks[1].chain='OTHER_FIREWALL'; assert.equal(startupDiagnosis(value).kind,'bad');
-  value.checks[0].status='unknown'; assert.equal(startupDiagnosis(value).kind,'warn');
-  assert.match(startupDiagnosis(value).advice,/不能当作没有冲突/);
+  value.checks[0].status='unknown'; assert.equal(startupDiagnosis(value).kind,'bad');
+  assert.match(startupDiagnosis(value).advice,/另一协议族的防火墙状态未能核实/);
+  value.checks[1].status='clear'; assert.equal(startupDiagnosis(value).kind,'warn');
   value.authorized=false; assert.match(startupDiagnosis(value).title,/授权/);
+});
+test('a running daemon with a Qualcomm conflict gets a diagnostic, rather than an announcement of failure', () => {
+  const value = report();
+  value.running = true;
+  value.checks[0] = {family: 'ipv4', status: 'conflict', chain: 'qcom_SLM', overlap_mask: '0x08000000'};
+  const { advice } = startupDiagnosis(value);
+  assert.match(advice, /IPv4 qcom_SLM（重叠位 0x08000000）/);
+  assert.match(advice, /自检时检测到守护进程/);
+  assert.doesNotMatch(advice, /已拒绝接管/);
 });
 test('malformed or one-family reports are never clear', () => {
   for (const item of [null,{}, {...report(),read_only:false}, {...report(),connmark_mask:''},

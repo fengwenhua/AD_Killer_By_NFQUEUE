@@ -7,13 +7,23 @@ export function startupDiagnosis(report) {
     throw new Error('自检结果不完整，请升级完整模块包或重新检查授权。');
   }
   if (!report.authorized) return { kind: 'warn', title: '需要管理器授权', advice: '请在 KernelSU / APatch 中重新打开模块并确认 root 授权后自检。' };
-  if (report.checks.some(item => item.status === 'unknown')) return { kind: 'warn', title: '防火墙状态未能核实', advice: '读取系统防火墙失败，不能当作没有冲突。请重新自检；仍失败时展开详情反馈。' };
+  const incomplete = report.checks.some(item => item.status === 'unknown');
   const conflicts = report.checks.filter(item => item.status === 'conflict');
   if (conflicts.length) {
     const xiaomi = conflicts.some(item => item.chain.startsWith('tc_limiter'));
+    const checks = conflicts.map(({ family, chain, overlap_mask }) => {
+      const label = family === 'ipv4' ? 'IPv4' : 'IPv6';
+      const location = chain ? ` ${chain}` : '';
+      const mask = /^0x[0-9a-f]{8}$/i.test(overlap_mask || '') ? `（重叠位 ${overlap_mask}）` : '';
+      return label + location + mask;
+    }).join('、');
+    const state = report.running
+      ? '自检时检测到守护进程，请在概览确认实际拦截状态。'
+      : '自检时未检测到守护进程，启动时会重新检查冲突。';
     return { kind: 'bad', title: xiaomi ? '系统 WLAN 流控标记冲突' : '连接标记与其他网络功能冲突',
-      advice: '本模块已拒绝接管，以免干扰现有网络。可暂时关闭对应的网络限速或加速功能后再启动，也可将下方自检详情反馈维护者；不要清空系统防火墙。' };
+      advice: `发现冲突：${checks}。${incomplete ? '另一协议族的防火墙状态未能核实。' : ''}${state}可将自检详情反馈给维护者。` };
   }
+  if (incomplete) return { kind: 'warn', title: '防火墙状态未能核实', advice: '防火墙状态读取失败。请重新自检，仍失败时展开详情反馈。' };
   const tips = {
     rules_empty: '请先点击“同步开源规则”，成功后再启动守护。',
     rule_load_failed: '规则文件读取失败，请先同步开源规则修复后再启动。',

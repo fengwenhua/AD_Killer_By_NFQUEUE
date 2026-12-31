@@ -58,12 +58,13 @@ std::vector<std::string> iptables_build_whitelist_commands(
 // iptables-save 快照中的外部连接标记读写不得使用本模块的位。
 // 返回冲突规则，空串表示该快照未发现冲突；不涵盖 vendor/BPF 的隐式写入。
 std::string iptables_connmark_conflict(const std::vector<std::string> &lines,
-                                      uint32_t mask);
+                                      uint32_t mask, uint32_t *overlap = nullptr);
 
 struct IptablesConnmarkCheck {
     std::string family;
     std::string status; // clear/conflict/unknown; never equate a failed read with clear
     std::string chain;
+    uint32_t overlap_mask = 0;
 };
 // Bounded read-only snapshots. Does not create data/locks or modify firewall rules.
 std::vector<IptablesConnmarkCheck> iptables_inspect_connmarks(uint32_t mask);

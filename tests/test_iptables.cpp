@@ -111,6 +111,40 @@ int main() {
     };
     expect(iptables_connmark_conflict(android_rules, BLOCK_CONNMARK_MASK).empty(),
            "classification bits must not overlap observed Android connmark rules");
+    const std::vector<std::string> dormant_modem_chain = {
+        "*mangle",
+        ":OUTPUT ACCEPT [0:0]",
+        ":nm_mdmprxy_pkt_marker - [0:0]",
+        "-A nm_mdmprxy_pkt_marker -j CONNMARK --restore-mark "
+        "--nfmask 0xffffffff --ctmask 0xffffffff",
+        "COMMIT",
+    };
+    expect(iptables_connmark_conflict(dormant_modem_chain, BLOCK_CONNMARK_MASK).empty(),
+           "unreachable modem-only chain must not block Wi-Fi startup");
+    auto reachable_modem_chain = dormant_modem_chain;
+    reachable_modem_chain.insert(reachable_modem_chain.begin() + 3,
+                                 "-A OUTPUT -j nm_mdmprxy_pkt_marker");
+    expect(!iptables_connmark_conflict(reachable_modem_chain,
+                                       BLOCK_CONNMARK_MASK).empty(),
+           "reachable modem chain must still fail closed on overlapping connmark use");
+    const std::vector<std::string> vendor_tables = {
+        "*filter", ":INPUT ACCEPT [0:0]", ":qcom_SLM - [0:0]",
+        "-A INPUT -j qcom_SLM", "COMMIT",
+        "*mangle", ":OUTPUT ACCEPT [0:0]", ":bridge_vendor - [0:0]", ":qcom_SLM - [0:0]",
+        "-A bridge_vendor --goto qcom_SLM",
+        "-A qcom_SLM --jump CONNMARK --set-xmark 0x8000000/0x8000000", "COMMIT",
+    };
+    uint32_t overlap = UINT32_MAX;
+    expect(iptables_connmark_conflict(vendor_tables, BLOCK_CONNMARK_MASK, &overlap).empty() && !overlap,
+           "a chain in a different table cannot make this vendor chain reachable");
+    auto linked_vendor = vendor_tables;
+    linked_vendor.insert(linked_vendor.begin() + 9, "-A OUTPUT -m comment --comment \"-j\" -j bridge_vendor");
+    expect(!iptables_connmark_conflict(linked_vendor, BLOCK_CONNMARK_MASK, &overlap).empty() && overlap == 0x08000000u,
+           "a comment resembling a jump cannot hide a nested reachable conflict");
+    auto incomplete_vendor = vendor_tables;
+    incomplete_vendor.pop_back();
+    expect(!iptables_connmark_conflict(incomplete_vendor, BLOCK_CONNMARK_MASK).empty(),
+           "an incomplete snapshot must retain conservative conflict scanning");
     const std::vector<std::string> xiaomi_rules = {
         "-A tc_limiter_OUTPUT -j CONNMARK --set-xmark 0x30000000/0x30000000",
         "-A tc_limiter_OUTPUT -j CONNMARK --set-xmark 0x20000000/0x30000000",

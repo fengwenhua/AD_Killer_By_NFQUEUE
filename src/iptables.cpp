@@ -12,6 +12,7 @@
 #include <chrono>
 #include <fcntl.h>
 #include <map>
+#include <set>
 #include <sstream>
 #include <sys/file.h>
 #include <unistd.h>
@@ -670,7 +671,8 @@ bool iptables_validate_ruleset(const IptablesConfig &cfg,
 }
 
 std::string iptables_connmark_conflict(const std::vector<std::string> &lines,
-                                      uint32_t mask) {
+                                      uint32_t mask, uint32_t *overlap) {
+    if (overlap) *overlap = 0;
     auto saved_tokens = [](const std::string &line) {
         std::vector<std::string> tokens;
         std::string token;
@@ -712,10 +714,89 @@ std::string iptables_connmark_conflict(const std::vector<std::string> &lines,
             return UINT32_MAX;
         return bits;
     };
+
+    // iptables-save contains every declared chain, including dormant vendor
+    // chains. Only inspect rules reachable from an actual built-in hook chain;
+    // otherwise an inactive modem-only chain can block unrelated Wi-Fi traffic.
+    auto chain_key = [](const std::string &table, const std::string &chain) {
+        return table + "\n" + chain;
+    };
+    std::string table;
+    bool complete = true;
+    std::set<std::string> tables;
+    std::set<std::string> tables_with_hooks;
+    std::set<std::string> declared_chains;
+    std::set<std::string> hook_chains;
+    std::map<std::string, std::vector<std::string>> jumps;
     for (const auto &line : lines) {
         const auto tokens = saved_tokens(line);
-        if (tokens.size() < 3 || tokens[0] != "-A" ||
-            owned_chain_name(tokens[1])) continue;
+        if (tokens.empty() || tokens[0][0] == '#') continue;
+        if (tokens.size() == 1 && tokens[0].size() > 1 && tokens[0][0] == '*') {
+            if (!table.empty()) { complete = false; break; }
+            table = tokens[0].substr(1);
+            if (!tables.insert(table).second) { complete = false; break; }
+            continue;
+        }
+        if (table.empty()) { complete = false; break; }
+        if (tokens.size() == 1 && tokens[0] == "COMMIT") {
+            table.clear();
+            continue;
+        }
+        if (tokens.size() == 3 && tokens[0].size() > 1 && tokens[0][0] == ':') {
+            const std::string chain = tokens[0].substr(1);
+            const std::string key = chain_key(table, chain);
+            if (!declared_chains.insert(key).second) { complete = false; break; }
+            if (tokens[1] != "-") {
+                if (tokens[1] != "ACCEPT" && tokens[1] != "DROP") { complete = false; break; }
+                hook_chains.insert(key);
+                tables_with_hooks.insert(table);
+            }
+            continue;
+        }
+        if (tokens.size() < 3 || tokens[0] != "-A" || !declared_chains.count(chain_key(table, tokens[1]))) {
+            complete = false;
+            break;
+        }
+        // Overapproximate jumps. A quoted argument may resemble a jump option;
+        // it must never hide a real jump later on the same rule.
+        for (size_t i = 2; i + 1 < tokens.size(); ++i) {
+            if (tokens[i] == "-j" || tokens[i] == "--jump" ||
+                tokens[i] == "-g" || tokens[i] == "--goto") {
+                jumps[chain_key(table, tokens[1])].push_back(tokens[i + 1]);
+            }
+        }
+    }
+    // Flat or incomplete snapshots still use the original conservative scan.
+    complete = complete && table.empty() && !tables.empty() && tables == tables_with_hooks;
+    std::set<std::string> reachable = hook_chains;
+    std::vector<std::string> pending(hook_chains.begin(), hook_chains.end());
+    for (size_t i = 0; complete && i < pending.size(); ++i) {
+        const size_t separator = pending[i].find('\n');
+        if (separator == std::string::npos) continue;
+        const std::string current_table = pending[i].substr(0, separator);
+        const auto found = jumps.find(pending[i]);
+        if (found == jumps.end()) continue;
+        for (const auto &target : found->second) {
+            const std::string target_key = chain_key(current_table, target);
+            if (declared_chains.count(target_key) != 0 &&
+                reachable.insert(target_key).second)
+                pending.push_back(target_key);
+        }
+    }
+
+    table.clear();
+    for (const auto &line : lines) {
+        const auto tokens = saved_tokens(line);
+        if (!tokens.empty() && tokens[0].size() > 1 && tokens[0][0] == '*') {
+            table = tokens[0].substr(1);
+            continue;
+        }
+        if (!tokens.empty() && tokens[0] == "COMMIT") {
+            table.clear();
+            continue;
+        }
+        if (tokens.size() < 3 || tokens[0] != "-A" || owned_chain_name(tokens[1]) ||
+            (complete && reachable.count(chain_key(table, tokens[1])) == 0)) continue;
         uint32_t touched = 0;
         if (has_pair(tokens, "-m", "connmark")) {
             uint32_t matched = UINT32_MAX;
@@ -723,7 +804,7 @@ std::string iptables_connmark_conflict(const std::vector<std::string> &lines,
                 if (tokens[i] == "--mark") matched = mark_mask(tokens[i + 1]);
             touched |= matched;
         }
-        if (has_pair(tokens, "-j", "CONNMARK")) {
+        if (has_pair(tokens, "-j", "CONNMARK") || has_pair(tokens, "--jump", "CONNMARK")) {
             uint32_t changed = UINT32_MAX;
             for (size_t i = 0; i + 1 < tokens.size(); ++i) {
                 const auto &option = tokens[i];
@@ -761,7 +842,10 @@ std::string iptables_connmark_conflict(const std::vector<std::string> &lines,
             }
             touched |= changed;
         }
-        if ((touched & mask) != 0) return line;
+        if (const uint32_t shared = touched & mask) {
+            if (overlap) *overlap = shared;
+            return line;
+        }
     }
     return "";
 }
@@ -774,7 +858,7 @@ std::vector<IptablesConnmarkCheck> iptables_inspect_connmarks(uint32_t mask) {
         const auto lines = shell_output_lines(TB_SAVE[i], &readable);
         IptablesConnmarkCheck check{i == 0 ? "ipv4" : "ipv6", "unknown", ""};
         if (readable) {
-            const auto conflict = iptables_connmark_conflict(lines, mask);
+            const auto conflict = iptables_connmark_conflict(lines, mask, &check.overlap_mask);
             check.status = conflict.empty() ? "clear" : "conflict";
             if (!conflict.empty()) {
                 std::string append;

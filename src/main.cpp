@@ -1561,7 +1561,13 @@ static int cmd_diagnose() {
         if (i) out << ',';
         out << "{\"family\":" << source_json_string(checks[i].family)
             << ",\"status\":" << source_json_string(checks[i].status)
-            << ",\"chain\":" << source_json_string(checks[i].chain) << '}';
+            << ",\"chain\":" << source_json_string(checks[i].chain);
+        if (checks[i].overlap_mask) {
+            char mask[11];
+            snprintf(mask, sizeof(mask), "0x%08x", static_cast<unsigned>(checks[i].overlap_mask));
+            out << ",\"overlap_mask\":" << source_json_string(mask);
+        }
+        out << '}';
     }
     out << "]}";
     puts(out.str().c_str());
