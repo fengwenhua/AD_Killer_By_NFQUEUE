@@ -237,6 +237,29 @@ def main() -> None:
         assert json.loads(command(BINARY, "--status").splitlines()[-1])["iptables_active"]
         fast=json.loads(command(BINARY, '--status-fast').splitlines()[-1])
         assert fast['iptables_active'] and fast['daemon_image_current'] and fast['route_check']=='entry'
+        # A vendor chain can become reachable after the daemon has started.
+        # Only inspect the rules here, and keep the vendor fixture non-mutating.
+        firewall("iptables", "-N", "qcom_SLM")
+        linked = False
+        try:
+            firewall("iptables", "-A", "qcom_SLM", "-m", "connmark", "--mark", "0x0/0x8000000", "-j", "RETURN")
+            dormant = json.loads(command(BINARY, "--diagnose"))
+            assert dormant["running"] and dormant["checks"][0]["status"] == "clear", dormant
+            firewall("iptables", "-A", "OUTPUT", "-j", "qcom_SLM")
+            linked = True
+            before = firewall("iptables", "-S")
+            active = json.loads(command(BINARY, "--diagnose"))
+            assert active["running"] and active["checks"][0] == {
+                "family": "ipv4", "status": "conflict", "chain": "qcom_SLM",
+                "overlap_mask": "0x08000000",
+            }, active
+            assert active["checks"][1]["status"] == "clear", active
+            assert firewall("iptables", "-S") == before, "read-only diagnosis changed firewall rules"
+        finally:
+            if linked:
+                firewall("iptables", "-D", "OUTPUT", "-j", "qcom_SLM")
+            firewall("iptables", "-F", "qcom_SLM")
+            firewall("iptables", "-X", "qcom_SLM")
         command(BINARY, "--autostart", "on")
         command(BINARY, "--autostart", "off")
         assert daemon.poll() is None and state() == "running", "boot setting stopped engine"

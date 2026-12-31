@@ -1381,21 +1381,9 @@ def adaptive_regression(browser, screenshots, errors):
     page.locator('#saveApps').click()
     page.wait_for_function("previewCommands.some(c=>/ --apps-apply (?:allow|intercept) [a-f0-9]{64}$/.test(c))")
     page.locator('nav [data-page="rules"]').click()
-    file = page.locator('#customRulesFile')
-    sample = {'name': 'rules.txt', 'mimeType': 'text/plain', 'buffer': b'valid-import.example.org\n'}
-    file.set_input_files(sample)
-    expect(page.locator('#importRulesStatus')).to_contain_text('已追加 1 条黑名单、1 条白名单')
-    expect(page.locator('#blacklist')).to_have_value('draft.example.org\n||long-domain.example.org^\nvalid-import.example.org')
-    expect(page.locator('#whitelist')).to_have_value('safe.example.org\n||allow-import.example.org^')
-    file.set_input_files(sample)
-    expect(page.locator('#importRulesStatus')).to_contain_text('2 条重复规则')
-    file.set_input_files({'name': 'bad.txt', 'mimeType': 'text/plain', 'buffer': b'\xff'})
-    expect(page.locator('#importRulesStatus')).to_contain_text('UTF-8')
-    assert not page.evaluate("previewCommands.some(c=>c.includes('--config-save custom') || c.includes('--reload custom'))")
     page.locator('#saveRules').click()
     page.wait_for_function("previewCommands.some(c=>/ --reload custom [a-f0-9]{64}$/.test(c))")
     assert page.evaluate("previewCommands.some(c=>c.includes('base64 -d |') && c.includes('--config-save custom') && atob(c.match(/'([A-Za-z0-9+/=]+)'/)[1]).includes('draft.example.org'))")
-    assert page.evaluate("previewCommands.some(c=>c.includes('--config-save custom') && atob(c.match(/'([A-Za-z0-9+/=]+)'/)[1]).includes('@@||allow-import.example.org^'))")
     page.locator('nav [data-page="home"]').click()
     # Persisting boot policy must never invoke engine controls.
     page.locator('#autostart').check()
@@ -1413,6 +1401,38 @@ def adaptive_regression(browser, screenshots, errors):
     assert page.locator('#startBtn').get_attribute('aria-busy') == 'false'
     assert 'YH_hosts' in page.locator('#stateDesc').inner_text()
     page.close()
+
+
+def rule_import_regression(browser, errors):
+    page = browser.new_page(viewport={'width': 320, 'height': 852}, reduced_motion='reduce')
+    try:
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.add_init_script(mock_script())
+        page.goto((ROOT / 'module/webroot/index.html').as_uri())
+        page.locator('nav [data-page="rules"]').click()
+        page.locator('#customRulesDetails > summary').click()
+        page.locator('#blacklist').fill('unsaved.example.org')
+        file = page.locator('#customRulesFile')
+        sample = {'name': 'rules.txt', 'mimeType': 'text/plain', 'buffer': b'valid-import.example.org\n'}
+        file.set_input_files(sample)
+        expect(page.locator('#importRulesStatus')).to_contain_text('已追加 1 条黑名单、1 条白名单')
+        expect(page.locator('#blacklist')).to_have_value('unsaved.example.org\nvalid-import.example.org')
+        expect(page.locator('#whitelist')).to_have_value('safe.example.org\n||allow-import.example.org^')
+        file.set_input_files(sample)
+        expect(page.locator('#importRulesStatus')).to_contain_text('2 条重复规则')
+        file.set_input_files({'name': 'bad.txt', 'mimeType': 'text/plain', 'buffer': b'\xff'})
+        expect(page.locator('#importRulesStatus')).to_contain_text('UTF-8')
+        file.set_input_files({'name': 'large.txt', 'mimeType': 'text/plain', 'buffer': b'x' * (65536 + 1)})
+        expect(page.locator('#importRulesStatus')).to_contain_text('64 KiB')
+        assert not page.evaluate("previewCommands.some(c=>c.includes('--config-save custom') || c.includes('--reload custom'))")
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+        page.locator('#saveRules').click()
+        page.wait_for_function("previewCommands.some(c=>c.includes('--reload custom'))")
+        saved = 'unsaved.example.org\nvalid-import.example.org\n@@safe.example.org\n@@||allow-import.example.org^\n'
+        assert page.evaluate("""expected => previewCommands.some(c => c.includes('--config-save custom') &&
+            atob(c.match(/'([A-Za-z0-9+/=]+)'/)[1]) === expected)""", saved)
+    finally:
+        page.close()
 
 
 def quic_setting_regression(browser, errors):
@@ -1634,6 +1654,7 @@ def main():
             background_job_recovery_regression(browser, errors)
             source_cache_regression(browser, errors)
             sync_progress_regression(browser, errors, args.screenshots)
+            rule_import_regression(browser, errors)
             quic_setting_regression(browser, errors)
             preview_regression(browser, errors, args.screenshots)
             source_editor_dialog_regression(browser, errors, args.screenshots)
