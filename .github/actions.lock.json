@@ -8,10 +8,10 @@
       "action_yaml_sha256": "d59219cb79590abdb877deaa14e3b65a00c05318bf5a6f3b989b9162b5d08c35"
     },
     "actions/setup-node": {
-      "sha": "949feb2413d6458794dcd2491c4babbbce0c15c1",
-      "reviewed_ref": "v7.1.0",
+      "sha": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+      "reviewed_ref": "v7.2.0",
       "runtime": "node24",
-      "action_yaml_sha256": "84cd55863dbadfb83ed786c0bb4336553c2f4ceb52e102fccec01848f1977387"
+      "action_yaml_sha256": "20ccd79458f29cad2bc186c3cc5247b2b3523230375c0e2453dce033979804a8"
     },
     "actions/setup-python": {
       "sha": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
